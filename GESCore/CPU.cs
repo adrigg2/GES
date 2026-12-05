@@ -20,6 +20,10 @@ public class CPU
         ExecuteImplied,
         ExecuteRMW,
         Write,
+        PreparePCPush,
+        PushPCLow,
+        PushPCHigh,
+        JumpToSubroutine,
     }
 
     [Flags]
@@ -91,7 +95,7 @@ public class CPU
                     (c == (byte)OpcodeType.RMW && a != 0xA0 && b != (byte)OpcodeAddressMode.ImmImpl && b != (byte)OpcodeAddressMode.ImplAbsY) 
                     || (c ==(byte)OpcodeType.ALU && a == 0x80) || (c == (byte)OpcodeType.Control && a == 0x80);
 
-                if ((b == (byte)OpcodeAddressMode.ImmImpl && c == (byte)OpcodeType.ALU) || (b == (byte)OpcodeAddressMode.ImplImmInd && (c == (byte)OpcodeType.Control || c == (byte)OpcodeType.RMW) && a >= 0x80) || (c == (byte)OpcodeType.Control && b == (byte)OpcodeAddressMode.RelInd)) // instruction uses a single operand
+                if (_opcode != 0x20 && ((b == (byte)OpcodeAddressMode.ImmImpl && c == (byte)OpcodeType.ALU) || (b == (byte)OpcodeAddressMode.ImplImmInd && (c == (byte)OpcodeType.Control || c == (byte)OpcodeType.RMW) && a >= 0x80) || (c == (byte)OpcodeType.Control && b == (byte)OpcodeAddressMode.RelInd))) // instruction uses a single operand
                 {
                     _state = State.FetchOperand;
                     break;
@@ -119,6 +123,10 @@ public class CPU
                 {
                     _state = State.FetchIndexedAddressLowFromPointer;
                     break;
+                }
+                else if (_opcode == 0x20)
+                {
+                    _state = State.PreparePCPush;
                 }
                 _state = State.ReadFromAddress;
                 break;
@@ -250,6 +258,24 @@ public class CPU
                 break;
             case State.Write:
                 _mmu.WriteByte((ushort)((_addressHigh << 8) | _addressLow), _operand);
+                _state = State.FetchOpcode;
+                break;
+            case State.PreparePCPush:
+                _state = State.PushPCHigh;
+                break;
+            case State.PushPCHigh:
+                _mmu.WriteByte(_sp, (byte)((_pc >> 8) & 0xFF));
+                _sp--;
+                _state = State.PushPCLow;
+                break;
+            case State.PushPCLow:
+                _mmu.WriteByte(_sp, (byte)(_pc & 0xFF));
+                _sp--;
+                _state = State.JumpToSubroutine;
+                break;
+            case State.JumpToSubroutine:
+                byte pcHigh = _mmu.ReadByte(_pc++);
+                _pc = (byte)((pcHigh << 8) | (_addressLow & 0xFF));
                 _state = State.FetchOpcode;
                 break;
         }
