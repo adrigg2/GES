@@ -23,7 +23,15 @@ public class CPU
         PreparePCPush,
         PushPCLow,
         PushPCHigh,
+        PushFlags,
         JumpToSubroutine,
+        FetchBRKPCLow,
+        FetchBRKPCHigh,
+        PreparePop,
+        PopP,
+        PopPCLow,
+        PopPCHigh,
+        IncrementPC,
     }
 
     [Flags]
@@ -62,7 +70,7 @@ public class CPU
     private bool _addressCarry;
     private bool _writeInstruction;
 
-    private byte _a, _x, _y, _p, _sp, _operand;
+    private byte _a, _x, _y, _p, _s, _operand;
 
     private byte _opcode;
     private byte _addressLow;
@@ -95,12 +103,12 @@ public class CPU
                     (c == (byte)OpcodeType.RMW && a != 0xA0 && b != (byte)OpcodeAddressMode.ImmImpl && b != (byte)OpcodeAddressMode.ImplAbsY) 
                     || (c ==(byte)OpcodeType.ALU && a == 0x80) || (c == (byte)OpcodeType.Control && a == 0x80);
 
-                if (_opcode != 0x20 && ((b == (byte)OpcodeAddressMode.ImmImpl && c == (byte)OpcodeType.ALU) || (b == (byte)OpcodeAddressMode.ImplImmInd && (c == (byte)OpcodeType.Control || c == (byte)OpcodeType.RMW) && a >= 0x80) || (c == (byte)OpcodeType.Control && b == (byte)OpcodeAddressMode.RelInd))) // instruction uses a single operand
+                if ((b == (byte)OpcodeAddressMode.ImmImpl && c == (byte)OpcodeType.ALU) || (b == (byte)OpcodeAddressMode.ImplImmInd && (c == (byte)OpcodeType.Control || c == (byte)OpcodeType.RMW) && a >= 0x80) || (c == (byte)OpcodeType.Control && b == (byte)OpcodeAddressMode.RelInd)) // instruction uses a single operand
                 {
                     _state = State.FetchOperand;
                     break;
                 }
-                else if ((c == (byte)OpcodeType.Control || c == (byte)OpcodeType.RMW) && (b == (byte)OpcodeAddressMode.ImmImpl || b == (byte)OpcodeAddressMode.ImplAbsY || (b == (byte)OpcodeAddressMode.ImplImmInd && a < 0x80)))
+                else if (_opcode != 0x20 && ((c == (byte)OpcodeType.Control || c == (byte)OpcodeType.RMW) && (b == (byte)OpcodeAddressMode.ImmImpl || b == (byte)OpcodeAddressMode.ImplAbsY || (b == (byte)OpcodeAddressMode.ImplImmInd && a < 0x80))))
                 {
                     _state = State.ExecuteImplied;
                     break;
@@ -160,6 +168,7 @@ public class CPU
                 switch (c)
                 {
                     case (byte)OpcodeType.Control:
+                        ControlInstruction(a, b);
                         break;
                     case (byte)OpcodeType.ALU:
                         ALUInstruction(a, true);
@@ -242,6 +251,15 @@ public class CPU
                 switch (c)
                 {
                     case (byte)OpcodeType.Control:
+                        if (_opcode == 0x00)
+                        {
+                            _pc++;
+                            _state = State.PushPCHigh;
+                        }
+                        else if (_opcode == 0x40 || _opcode == 0x60)
+                        {
+                            _state = State.PreparePop;
+                        }
                         break;
                     case (byte)OpcodeType.RMW:
                         RMWInstruction(a, impliedAddressing: true);
@@ -264,18 +282,74 @@ public class CPU
                 _state = State.PushPCHigh;
                 break;
             case State.PushPCHigh:
-                _mmu.WriteByte(_sp, (byte)((_pc >> 8) & 0xFF));
-                _sp--;
+                _mmu.WriteByte(_s, (byte)((_pc >> 8) & 0xFF));
+                _s--;
                 _state = State.PushPCLow;
                 break;
             case State.PushPCLow:
-                _mmu.WriteByte(_sp, (byte)(_pc & 0xFF));
-                _sp--;
-                _state = State.JumpToSubroutine;
+                _mmu.WriteByte(_s, (byte)(_pc & 0xFF));
+                _s--;
+                if (_opcode == 0x00)
+                {
+                    _state = State.PushFlags;
+                }
+                else if (_opcode == 0x20)
+                {
+                    _state = State.JumpToSubroutine;
+                }
+                break;
+            case State.PushFlags:
+                _mmu.WriteByte(_s, (byte)(_p | 0x10));
+                _s--;
+                _state = State.FetchBRKPCLow;
                 break;
             case State.JumpToSubroutine:
                 byte pcHigh = _mmu.ReadByte(_pc++);
                 _pc = (byte)((pcHigh << 8) | (_addressLow & 0xFF));
+                _state = State.FetchOpcode;
+                break;
+            case State.FetchBRKPCLow:
+                _pc = _mmu.ReadByte(0xFFFE);
+                _state = State.FetchBRKPCHigh;
+                break;
+            case State.FetchBRKPCHigh:
+                _pc = (ushort)(_pc | (_mmu.ReadByte(0xFFFF) << 8));
+                _state = State.FetchOpcode;
+                break;
+            case State.PreparePop:
+                _s++;
+                if (_opcode == 0x40)
+                {
+                    _state = State.PopP;
+                }
+                else if (_opcode == 0x60)
+                {
+                    _state = State.PopPCLow;
+                }
+                break;
+            case State.PopP:
+                _p = (byte)(_mmu.ReadByte(_s) & 0x6F);
+                _s++;
+                _state = State.PopPCLow;
+                break;
+            case State.PopPCLow:
+                _pc = _mmu.ReadByte(_s);
+                _s++;
+                _state = State.PopPCHigh;
+                break;
+            case State.PopPCHigh:
+                _pc = (ushort)(_pc | (_mmu.ReadByte(_s) << 8));
+                if (_opcode == 0x40)
+                {
+                    _state = State.FetchOpcode;
+                }
+                else if (_opcode == 0x60)
+                {
+                    _state = State.IncrementPC;
+                }
+                break;
+            case State.IncrementPC:
+                _pc++;
                 _state = State.FetchOpcode;
                 break;
         }
@@ -309,7 +383,7 @@ public class CPU
                 SetNegativeFlag(_a);
                 break;
             case 0x06:
-                CMP();
+                CMP(_a);
                 break;
             case 0x07:
                 SBC();
@@ -346,7 +420,7 @@ public class CPU
                     }
                     else if ((b >> 2) == 6)
                     {
-                        _sp = _x;
+                        _s = _x;
                     }
                 }
                 else if (!immediateAddressing)
@@ -366,7 +440,7 @@ public class CPU
                     }
                     else if ((b >> 2) == 6)
                     {
-                        _x = _sp;
+                        _x = _s;
                         SetZeroFlag(_x);
                         SetNegativeFlag(_x);
                     }
@@ -405,6 +479,35 @@ public class CPU
         _state = State.Write;
     }
 
+    private void ControlInstruction(int a, int b)
+    {
+        switch(a >> 5)
+        {
+            case 0x00:
+                break;
+            case 0x01:
+                break;
+            case 0x02:
+                break;
+            case 0x03:
+                break;
+            case 0x04:
+                break;
+            case 0x05:
+                _y = _operand;
+                SetZeroFlag(_y);
+                SetNegativeFlag(_y);
+                break;
+            case 0x06:
+                CMP(_y);
+                break;
+            case 0x07:
+                CMP(_x);
+                break;
+        }
+        _state = State.FetchOpcode;
+    }
+
     private void ORA()
     {
         _a |= _operand;
@@ -437,9 +540,9 @@ public class CPU
         SetNegativeFlag(_a);
     }
 
-    private void CMP()
+    private void CMP(byte register)
     {
-        int result = _a - _operand;
+        int result = register - _operand;
         SetCarryFlag(result);
         SetZeroFlag(result);
         SetNegativeFlag(result);
