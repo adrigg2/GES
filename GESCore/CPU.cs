@@ -168,7 +168,14 @@ public class CPU
                 switch (c)
                 {
                     case (byte)OpcodeType.Control:
-                        ControlInstruction(a, b);
+                        if (b == 0 || (b & 0x04) == 0x04)
+                        {
+                            XYOperations(a);
+                        }
+                        else
+                        {
+                            ControlInstruction(a);
+                        }
                         break;
                     case (byte)OpcodeType.ALU:
                         ALUInstruction(a, true);
@@ -479,13 +486,44 @@ public class CPU
         _state = State.Write;
     }
 
-    private void ControlInstruction(int a, int b)
+    private void ControlInstruction(int a)
     {
         switch(a >> 5)
         {
             case 0x00:
                 break;
             case 0x01:
+                break;
+            case 0x02:
+                break;
+            case 0x03:
+                break;
+            case 0x04:
+                _mmu.WriteByte((ushort)((_addressHigh << 8) | _addressLow), _y);
+                break;
+            case 0x05:
+                _y = _operand;
+                SetZeroFlag(_y);
+                SetNegativeFlag(_y);
+                break;
+            case 0x06:
+                CMP(_y);
+                break;
+            case 0x07:
+                CMP(_x);
+                break;
+        }
+        _state = State.FetchOpcode;
+    }
+
+    private void XYOperations (int a)
+    {
+        switch (a >> 5)
+        {
+            case 0x00:
+                break;
+            case 0x01:
+                BIT();
                 break;
             case 0x02:
                 break;
@@ -605,6 +643,29 @@ public class CPU
         SetZeroFlag(result);
         SetNegativeFlag(result);
         _operand = (byte)result;
+    }
+
+    private void BIT()
+    {
+        int result = _a & _operand;
+        SetZeroFlag(result);
+        if ((_operand & 0x40) != 0)
+        {
+            _p |= (byte)CPUFlags.Overflow;
+        }
+        else
+        {
+            _p = (byte)(_p & ~(byte)CPUFlags.Overflow);
+        }
+
+        if ((_operand & 0x80) != 0)
+        {
+            _p |= (byte)CPUFlags.Negative;
+        }
+        else
+        {
+            _p = (byte)(_p & ~(byte)CPUFlags.Negative);
+        }
     }
 
     private void SetCarryFlag(int value)
