@@ -1,4 +1,5 @@
-﻿using System.ComponentModel;
+﻿using Microsoft.CSharp.RuntimeBinder;
+using System.ComponentModel;
 
 namespace GESCore;
 
@@ -32,6 +33,8 @@ public class CPU
         PopPCLow,
         PopPCHigh,
         IncrementPC,
+        StackOperation,
+        PopRegister,
     }
 
     [Flags]
@@ -168,14 +171,7 @@ public class CPU
                 switch (c)
                 {
                     case (byte)OpcodeType.Control:
-                        if (b == 0 || (b & 0x04) == 0x04)
-                        {
-                            XYOperations(a);
-                        }
-                        else
-                        {
-                            ControlInstruction(a);
-                        }
+                        XYOperations(a, immediateAddressing: true);
                         break;
                     case (byte)OpcodeType.ALU:
                         ALUInstruction(a, true);
@@ -244,6 +240,7 @@ public class CPU
                 switch (c)
                 {
                     case (byte)OpcodeType.Control:
+                        XYOperations(a);
                         break;
                     case (byte)OpcodeType.ALU:
                         ALUInstruction(a);
@@ -266,6 +263,10 @@ public class CPU
                         else if (_opcode == 0x40 || _opcode == 0x60)
                         {
                             _state = State.PreparePop;
+                        }
+                        else
+                        {
+                            ControlInstruction(a, b);
                         }
                         break;
                     case (byte)OpcodeType.RMW:
@@ -358,6 +359,20 @@ public class CPU
             case State.IncrementPC:
                 _pc++;
                 _state = State.FetchOpcode;
+                break;
+            case State.StackOperation:
+                if ((a & 0x20) == 0)
+                {
+                    StackOperation(a);
+                }
+                else
+                {
+                    _s++;
+                    _state = State.PopRegister;
+                }
+                break;
+            case State.PopRegister:
+                StackOperation(a);
                 break;
         }
     }
@@ -486,20 +501,45 @@ public class CPU
         _state = State.Write;
     }
 
-    private void ControlInstruction(int a)
+    private void ControlInstruction(int a, int b)
     {
-        switch(a >> 5)
+        switch(b >> 2)
+        {
+            case 0x02:
+                if (a < 0x60)
+                {
+                    _state = State.StackOperation;
+                }
+                else
+                {
+                    StackOperation(a);
+                }
+                break;
+            case 0x04:
+                break;
+            case 0x06:
+                break;
+        }
+    }
+
+    private void XYOperations (int a, bool immediateAddressing = false)
+    {
+        switch (a >> 5)
         {
             case 0x00:
                 break;
             case 0x01:
+                BIT();
                 break;
             case 0x02:
                 break;
             case 0x03:
                 break;
             case 0x04:
-                _mmu.WriteByte((ushort)((_addressHigh << 8) | _addressLow), _y);
+                if (!immediateAddressing)
+                {
+                    _mmu.WriteByte((ushort)((_addressHigh << 8) | _addressLow), _y);
+                }
                 break;
             case 0x05:
                 _y = _operand;
@@ -516,31 +556,43 @@ public class CPU
         _state = State.FetchOpcode;
     }
 
-    private void XYOperations (int a)
+    private void StackOperation(int a)
     {
         switch (a >> 5)
         {
             case 0x00:
+                _mmu.WriteByte(_s, _p);
+                _s--;
                 break;
             case 0x01:
-                BIT();
+                _p = _mmu.ReadByte(_s);
                 break;
             case 0x02:
+                _mmu.WriteByte(_s, _a);
+                _s--;
                 break;
             case 0x03:
+                _a = _mmu.ReadByte(_s);
                 break;
             case 0x04:
+                _y--;
+                SetZeroFlag(_y);
+                SetNegativeFlag(_y);
                 break;
             case 0x05:
-                _y = _operand;
+                _y = _a;
                 SetZeroFlag(_y);
                 SetNegativeFlag(_y);
                 break;
             case 0x06:
-                CMP(_y);
+                _y++;
+                SetZeroFlag(_y);
+                SetNegativeFlag(_y);
                 break;
             case 0x07:
-                CMP(_x);
+                _x++;
+                SetZeroFlag(_x);
+                SetNegativeFlag(_x);
                 break;
         }
         _state = State.FetchOpcode;
