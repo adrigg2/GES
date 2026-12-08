@@ -1,5 +1,6 @@
 ﻿using Microsoft.CSharp.RuntimeBinder;
 using System.ComponentModel;
+using System.Runtime.CompilerServices;
 
 namespace GESCore;
 
@@ -35,6 +36,8 @@ public class CPU
         IncrementPC,
         StackOperation,
         PopRegister,
+        TakeBranch,
+        FixPCHigh,
     }
 
     [Flags]
@@ -171,7 +174,14 @@ public class CPU
                 switch (c)
                 {
                     case (byte)OpcodeType.Control:
-                        XYOperations(a, immediateAddressing: true);
+                        if (b == (byte)OpcodeAddressMode.ImplImmInd)
+                        {
+                            XYOperations(a, immediateAddressing: true);
+                        }
+                        else if (b == (byte)OpcodeAddressMode.RelInd)
+                        {
+                            EvaluateBranch(a);
+                        }
                         break;
                     case (byte)OpcodeType.ALU:
                         ALUInstruction(a, true);
@@ -374,6 +384,21 @@ public class CPU
             case State.PopRegister:
                 StackOperation(a);
                 break;
+            case State.TakeBranch:
+                int pcl = _pc + (sbyte)_operand;
+                _pc = (ushort)(_pc + (sbyte)_operand);
+                if ((pcl >> 8) != 0)
+                {
+                    _state = State.FixPCHigh;
+                }
+                else
+                {
+                    _state = State.FetchOpcode;
+                }
+                break;
+            case State.FixPCHigh:
+                _state = State.FetchOpcode;
+                break;
         }
     }
 
@@ -516,6 +541,7 @@ public class CPU
                 }
                 break;
             case 0x04:
+                EvaluateBranch(a);
                 break;
             case 0x06:
                 break;
@@ -596,6 +622,46 @@ public class CPU
                 break;
         }
         _state = State.FetchOpcode;
+    }
+
+    private void EvaluateBranch(int a)
+    {
+        if (a == 0x00 && (_p & (byte)CPUFlags.Negative) == 0)
+        {
+            _state = State.TakeBranch;
+        }
+        else if (a == 0x01 && (_p & (byte)CPUFlags.Negative) != 0)
+        {
+            _state = State.TakeBranch;
+        }
+        else if (a == 0x02 && (_p & (byte)CPUFlags.Overflow) == 0)
+        {
+            _state = State.TakeBranch;
+        }
+        else if (a == 0x03 && (_p & (byte)CPUFlags.Overflow) != 0)
+        {
+            _state = State.TakeBranch;
+        }
+        else if (a == 0x04 && (_p & (byte)CPUFlags.Carry) == 0)
+        {
+            _state = State.TakeBranch;
+        }
+        else if (a == 0x05 && (_p & (byte)CPUFlags.Carry) != 0)
+        {
+            _state = State.TakeBranch;
+        }
+        else if (a == 0x06 && (_p & (byte)CPUFlags.Zero) == 0)
+        {
+            _state = State.TakeBranch;
+        }
+        else if (a == 0x07 && (_p & (byte)CPUFlags.Zero) != 0)
+        {
+            _state = State.TakeBranch;
+        }
+        else
+        {
+            _state = State.FetchOpcode;
+        }
     }
 
     private void ORA()
