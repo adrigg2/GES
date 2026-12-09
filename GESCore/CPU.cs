@@ -1,8 +1,4 @@
-﻿using Microsoft.CSharp.RuntimeBinder;
-using System.ComponentModel;
-using System.Runtime.CompilerServices;
-
-namespace GESCore;
+﻿namespace GESCore;
 
 public class CPU
 {
@@ -76,6 +72,7 @@ public class CPU
     private bool _addressCarry;
     private bool _writeInstruction;
 
+    // TODO: Change _p to a CPUFlags type
     private byte _a, _x, _y, _p, _s, _operand;
 
     private byte _opcode;
@@ -317,7 +314,7 @@ public class CPU
                 }
                 break;
             case State.PushFlags:
-                _mmu.WriteByte(_s, (byte)(_p | 0x10));
+                _mmu.WriteByte(_s, (byte)(_p | (byte)CPUFlags.B));
                 _s--;
                 _state = State.FetchBRKPCLow;
                 break;
@@ -346,7 +343,7 @@ public class CPU
                 }
                 break;
             case State.PopP:
-                _p = (byte)(_mmu.ReadByte(_s) & 0x6F);
+                _p = (byte)(_mmu.ReadByte(_s) & 0xCF);
                 _s++;
                 _state = State.PopPCLow;
                 break;
@@ -401,6 +398,8 @@ public class CPU
                 break;
         }
     }
+
+    // TODO: Methods should return a state instead of changing it
 
     private void ALUInstruction(int a, bool immediateAddressing = false)
     {
@@ -544,6 +543,7 @@ public class CPU
                 EvaluateBranch(a);
                 break;
             case 0x06:
+                FlagOperations(a);
                 break;
         }
     }
@@ -662,6 +662,41 @@ public class CPU
         {
             _state = State.FetchOpcode;
         }
+    }
+
+    private void FlagOperations(int a)
+    {
+        switch (a >> 5)
+        {
+            case 0x00:
+                _p = (byte)(_p & ~(byte)CPUFlags.Carry);
+                break;
+            case 0x01:
+                _p |= (byte)CPUFlags.Carry;
+                break;
+            case 0x02:
+                _p = (byte)(_p & ~(byte)CPUFlags.InterruptDisable);
+                break;
+            case 0x03:
+                _p |= (byte)CPUFlags.InterruptDisable;
+                break;
+            case 0x04:
+                _a = _y;
+                SetZeroFlag(_a);
+                SetNegativeFlag(_a);
+                break;
+            case 0x05:
+                _p = (byte)(_p & ~(byte)CPUFlags.Overflow);
+                break;
+            case 0x06:
+                _p = (byte)(_p & ~(byte)CPUFlags.Decimal);
+                break;
+            case 0x07:
+                _p |= (byte)CPUFlags.Decimal;
+                break;
+        }
+
+        _state = State.FetchOpcode;
     }
 
     private void ORA()
