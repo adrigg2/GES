@@ -34,6 +34,8 @@ public class CPU
         PopRegister,
         TakeBranch,
         FixPCHigh,
+        FetchPCLowFromPointer,
+        FetchPCHighFromPointer,
     }
 
     [Flags]
@@ -161,6 +163,18 @@ public class CPU
                 {
                     _state = State.FixAddressHigh;
                 }
+                else if (c == (byte)OpcodeType.Control && b == (byte)OpcodeAddressMode.Abs && (a == 0x02 || a == 0x03))
+                {
+                    if (a == 0x02)
+                    {
+                        _pc = (ushort)(_addressHigh << 8 | _addressLow);
+                        _state = State.FetchOpcode;
+                    }
+                    else
+                    {
+                        _state = State.FetchPCLowFromPointer;
+                    }
+                }
                 else
                 {
                     _state = State.ReadFromAddress;
@@ -247,7 +261,7 @@ public class CPU
                 switch (c)
                 {
                     case (byte)OpcodeType.Control:
-                        XYOperations(a);
+                        XYOperations(a, absoluteAddressing: b == (byte)OpcodeAddressMode.Abs);
                         break;
                     case (byte)OpcodeType.ALU:
                         ALUInstruction(a);
@@ -394,6 +408,14 @@ public class CPU
                 }
                 break;
             case State.FixPCHigh:
+                _state = State.FetchOpcode;
+                break;
+            case State.FetchPCLowFromPointer:
+                _pc = _mmu.ReadByte((ushort)(_addressHigh << 8 | _addressLow));
+                _state = State.FetchPCHighFromPointer;
+                break;
+            case State.FetchPCHighFromPointer:
+                _pc = (ushort)(_mmu.ReadByte((ushort)(_addressHigh << 8 | ((byte)(_addressLow + 1)))) << 8 | _pc);
                 _state = State.FetchOpcode;
                 break;
         }
@@ -548,7 +570,7 @@ public class CPU
         }
     }
 
-    private void XYOperations (int a, bool immediateAddressing = false)
+    private void XYOperations (int a, bool immediateAddressing = false, bool absoluteAddressing = false)
     {
         switch (a >> 5)
         {
@@ -558,6 +580,10 @@ public class CPU
                 BIT();
                 break;
             case 0x02:
+                if (absoluteAddressing)
+                {
+
+                }
                 break;
             case 0x03:
                 break;
