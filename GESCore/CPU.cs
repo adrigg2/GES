@@ -4,6 +4,7 @@ public class CPU
 {
     public enum State
     {
+        InvalidState = -1,
         FetchOpcode,
         FetchAddressLow,
         FetchAddressHigh,
@@ -163,9 +164,9 @@ public class CPU
                 {
                     _state = State.FixAddressHigh;
                 }
-                else if (c == (byte)OpcodeType.Control && b == (byte)OpcodeAddressMode.Abs && (a == 0x02 || a == 0x03))
+                else if (c == (byte)OpcodeType.Control && b == (byte)OpcodeAddressMode.Abs && (a == 0x40 || a == 0x60))
                 {
-                    if (a == 0x02)
+                    if (a == 0x40)
                     {
                         _pc = (ushort)(_addressHigh << 8 | _addressLow);
                         _state = State.FetchOpcode;
@@ -187,18 +188,18 @@ public class CPU
                     case (byte)OpcodeType.Control:
                         if (b == (byte)OpcodeAddressMode.ImplImmInd)
                         {
-                            XYOperations(a, immediateAddressing: true);
+                            _state = XYOperations(a, immediateAddressing: true);
                         }
                         else if (b == (byte)OpcodeAddressMode.RelInd)
                         {
-                            EvaluateBranch(a);
+                            _state = EvaluateBranch(a);
                         }
                         break;
                     case (byte)OpcodeType.ALU:
-                        ALUInstruction(a, true);
+                        _state = ALUInstruction(a, true);
                         break;
                     case (byte)OpcodeType.RMW:
-                        RMWInstruction(a, immediateAddressing: true);
+                        _state = RMWInstruction(a, immediateAddressing: true);
                         break;
                 }
                 break;
@@ -261,10 +262,10 @@ public class CPU
                 switch (c)
                 {
                     case (byte)OpcodeType.Control:
-                        XYOperations(a, absoluteAddressing: b == (byte)OpcodeAddressMode.Abs);
+                        _state = XYOperations(a, absoluteAddressing: b == (byte)OpcodeAddressMode.Abs);
                         break;
                     case (byte)OpcodeType.ALU:
-                        ALUInstruction(a);
+                        _state = ALUInstruction(a);
                         break;
                     case (byte)OpcodeType.RMW:
                         _state = State.ExecuteRMW;
@@ -287,11 +288,11 @@ public class CPU
                         }
                         else
                         {
-                            ControlInstruction(a, b);
+                            _state = ControlInstruction(a, b);
                         }
                         break;
                     case (byte)OpcodeType.RMW:
-                        RMWInstruction(a, impliedAddressing: true);
+                        _state = RMWInstruction(a, impliedAddressing: true);
                         if (a <= 0x60)
                         {
                             _a = _operand;
@@ -301,7 +302,7 @@ public class CPU
                 break;
             case State.ExecuteRMW:
                 _mmu.WriteByte((ushort)((_addressHigh << 8) | _addressLow), _operand);
-                RMWInstruction(a);
+                _state = RMWInstruction(a);
                 break;
             case State.Write:
                 _mmu.WriteByte((ushort)((_addressHigh << 8) | _addressLow), _operand);
@@ -384,7 +385,7 @@ public class CPU
             case State.StackOperation:
                 if ((a & 0x20) == 0)
                 {
-                    StackOperation(a);
+                    _state = StackOperation(a);
                 }
                 else
                 {
@@ -393,7 +394,7 @@ public class CPU
                 }
                 break;
             case State.PopRegister:
-                StackOperation(a);
+                _state = StackOperation(a);
                 break;
             case State.TakeBranch:
                 int pcl = _pc + (sbyte)_operand;
@@ -423,7 +424,7 @@ public class CPU
 
     // TODO: Methods should return a state instead of changing it
 
-    private void ALUInstruction(int a, bool immediateAddressing = false)
+    private State ALUInstruction(int a, bool immediateAddressing = false)
     {
         switch(a >> 5)
         {
@@ -458,10 +459,10 @@ public class CPU
                 break;
         }
 
-        _state = State.FetchOpcode;
+        return State.FetchOpcode;
     }
 
-    private void RMWInstruction(int a, int b = 0, bool impliedAddressing = false, bool immediateAddressing = false)
+    private State RMWInstruction(int a, int b = 0, bool impliedAddressing = false, bool immediateAddressing = false)
     {
         switch(a >> 5)
         {
@@ -495,8 +496,7 @@ public class CPU
                 {
                     _mmu.WriteByte((ushort)((_addressHigh << 8) | _addressLow), _x);
                 }
-                _state = State.FetchOperand;
-                return;
+                return State.FetchOperand;
             case 0x05:
                 if (impliedAddressing)
                 {
@@ -519,8 +519,7 @@ public class CPU
                     SetZeroFlag(_x);
                     SetNegativeFlag(_x);
                 }
-                _state = State.FetchOperand;
-                return;
+                return State.FetchOperand;
             case 0x06:
                 if (impliedAddressing)
                 {
@@ -544,33 +543,28 @@ public class CPU
                 }
                 break;
         }
-        _state = State.Write;
+
+        return impliedAddressing ? State.FetchOperand : State.Write;
     }
 
-    private void ControlInstruction(int a, int b)
+    private State ControlInstruction(int a, int b)
     {
-        switch(b >> 2)
+        switch(b)
         {
-            case 0x02:
-                if (a < 0x60)
+            case (byte)OpcodeAddressMode.ImmImpl:
+                if (a <= 0x60)
                 {
-                    _state = State.StackOperation;
+                    return State.StackOperation;
                 }
-                else
-                {
-                    StackOperation(a);
-                }
-                break;
-            case 0x04:
-                EvaluateBranch(a);
-                break;
-            case 0x06:
-                FlagOperations(a);
-                break;
+                return StackOperation(a);
+            case (byte)OpcodeAddressMode.ImplAbsY:
+                return FlagOperations(a);
         }
+
+        return State.InvalidState;
     }
 
-    private void XYOperations (int a, bool immediateAddressing = false, bool absoluteAddressing = false)
+    private State XYOperations (int a, bool immediateAddressing = false, bool absoluteAddressing = false)
     {
         switch (a >> 5)
         {
@@ -605,10 +599,10 @@ public class CPU
                 CMP(_x);
                 break;
         }
-        _state = State.FetchOpcode;
+        return State.FetchOpcode;
     }
 
-    private void StackOperation(int a)
+    private State StackOperation(int a)
     {
         switch (a >> 5)
         {
@@ -647,50 +641,47 @@ public class CPU
                 SetNegativeFlag(_x);
                 break;
         }
-        _state = State.FetchOpcode;
+        return State.FetchOpcode;
     }
 
-    private void EvaluateBranch(int a)
+    private State EvaluateBranch(int a)
     {
         if (a == 0x00 && (_p & (byte)CPUFlags.Negative) == 0)
         {
-            _state = State.TakeBranch;
+            return State.TakeBranch;
         }
         else if (a == 0x01 && (_p & (byte)CPUFlags.Negative) != 0)
         {
-            _state = State.TakeBranch;
+            return State.TakeBranch;
         }
         else if (a == 0x02 && (_p & (byte)CPUFlags.Overflow) == 0)
         {
-            _state = State.TakeBranch;
+            return State.TakeBranch;
         }
         else if (a == 0x03 && (_p & (byte)CPUFlags.Overflow) != 0)
         {
-            _state = State.TakeBranch;
+            return State.TakeBranch;
         }
         else if (a == 0x04 && (_p & (byte)CPUFlags.Carry) == 0)
         {
-            _state = State.TakeBranch;
+            return State.TakeBranch;
         }
         else if (a == 0x05 && (_p & (byte)CPUFlags.Carry) != 0)
         {
-            _state = State.TakeBranch;
+            return State.TakeBranch;
         }
         else if (a == 0x06 && (_p & (byte)CPUFlags.Zero) == 0)
         {
-            _state = State.TakeBranch;
+            return State.TakeBranch;
         }
         else if (a == 0x07 && (_p & (byte)CPUFlags.Zero) != 0)
         {
-            _state = State.TakeBranch;
+            return State.TakeBranch;
         }
-        else
-        {
-            _state = State.FetchOpcode;
-        }
+        return State.FetchOpcode;
     }
 
-    private void FlagOperations(int a)
+    private State FlagOperations(int a)
     {
         switch (a >> 5)
         {
@@ -722,7 +713,7 @@ public class CPU
                 break;
         }
 
-        _state = State.FetchOpcode;
+        return State.FetchOpcode;
     }
 
     private void ORA()
