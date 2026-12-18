@@ -2,13 +2,16 @@
 
 public class MMU
 {
-    public byte ReadByte(ushort address)
+    public byte this[ushort address]
     {
-        return 0x00;
-    }
+        get
+        {
+            return 0x00;
+        }
 
-    public void WriteByte(ushort address, byte value)
-    {
+        set
+        {
 
+        }
     }
 }

@@ -79,12 +79,15 @@ public class CPU
     private byte _a, _x, _y, _p, _s, _operand;
 
     private byte _opcode;
+    private byte _pcLow;
+    private byte _pcHigh;
     private byte _addressLow;
     private byte _addressHigh;
 
-    private ushort _pc;
-
     private readonly MMU _mmu = new();
+
+    private ushort Address { get => (ushort)((_addressHigh << 8) | _addressLow); }
+    private ushort PC { get => (ushort)((_pcLow << 8) | _pcLow); set { _pcLow = (byte)(value & 0x00FF); _pcHigh = (byte)((value & 0xFF00) >> 8); } }
 
     public CPU()
     {
@@ -100,7 +103,7 @@ public class CPU
         switch (_state)
         {
             case State.FetchOpcode:
-                _opcode = _mmu.ReadByte(_pc++);
+                _opcode = _mmu[PC++];
                 a = _opcode & 0xE0;
                 b = _opcode & 0x1C;
                 c = _opcode & 0x03;
@@ -122,7 +125,7 @@ public class CPU
                 _state = State.FetchAddressLow;
                 break;
             case State.FetchAddressLow:
-                _addressLow = _mmu.ReadByte(_pc++);
+                _addressLow = _mmu[PC++];
                 if (b == (byte)OpcodeAddressMode.Abs || b == (byte)OpcodeAddressMode.AbsX || (b == (byte)OpcodeAddressMode.ImplAbsY && c == (byte)OpcodeType.ALU))
                 {
                     _state = State.FetchAddressHigh;
@@ -145,7 +148,7 @@ public class CPU
                 _state = State.ReadFromAddress;
                 break;
             case State.FetchAddressHigh:
-                _addressHigh = _mmu.ReadByte(_pc++);
+                _addressHigh = _mmu[PC++];
                 if (b == (byte)OpcodeAddressMode.AbsX)
                 {
                     if ((c == (byte)OpcodeType.RMW && (a == 0x80 || a == 0xA0)) || b == (byte)OpcodeAddressMode.ImplAbsY)
@@ -168,7 +171,8 @@ public class CPU
                 {
                     if (a == 0x40)
                     {
-                        _pc = (ushort)(_addressHigh << 8 | _addressLow);
+                        _pcLow = _addressLow;
+                        _pcHigh = _addressHigh;
                         _state = State.FetchOpcode;
                     }
                     else
@@ -182,7 +186,7 @@ public class CPU
                 }
                 break;
             case State.FetchOperand:
-                _operand = _mmu.ReadByte(_pc++);
+                _operand = _mmu[PC++];
                 switch (c)
                 {
                     case (byte)OpcodeType.Control:
@@ -208,21 +212,21 @@ public class CPU
                 _state = State.FetchAddressLowFromIndexedPointer;
                 break;
             case State.FetchAddressLowFromIndexedPointer:
-                _operand = _mmu.ReadByte(_addressLow);
+                _operand = _mmu[_addressLow];
                 _state = State.FetchAddressHighFromIndexedPointer;
                 break;
             case State.FetchAddressHighFromIndexedPointer:
-                _addressHigh = _mmu.ReadByte((byte)(_addressLow + 1));
+                _addressHigh = _mmu[(byte)(_addressLow + 1)];
                 _addressLow = _operand;
                 _state = State.ReadFromAddress;
                 break;
             case State.FetchIndexedAddressLowFromPointer:
                 _operand = _addressLow;
-                _addressLow = _mmu.ReadByte(_operand);
+                _addressLow = _mmu[_operand];
                 _state = State.FetchIndexedAddressHighFromPointer;
                 break;
             case State.FetchIndexedAddressHighFromPointer:
-                _addressHigh = _mmu.ReadByte((byte)(_operand + 1));
+                _addressHigh = _mmu[(byte)(_operand + 1)];
                 _addressCarry = ((_addressLow + _y) >> 8) != 0;
                 _addressLow += _y;
 
@@ -244,7 +248,7 @@ public class CPU
                 _state = State.ReadFromAddress;
                 break;
             case State.ReadFromAddress:
-                _operand = _mmu.ReadByte((ushort)((_addressHigh << 8) | _addressLow));
+                _operand = _mmu[Address];
 
                 if (b == (byte)OpcodeAddressMode.ZPGX)
                 {
@@ -279,7 +283,7 @@ public class CPU
                     case (byte)OpcodeType.Control:
                         if (_opcode == 0x00)
                         {
-                            _pc++;
+                            PC++;
                             _state = State.PushPCHigh;
                         }
                         else if (_opcode == 0x40 || _opcode == 0x60)
@@ -301,23 +305,23 @@ public class CPU
                 }
                 break;
             case State.ExecuteRMW:
-                _mmu.WriteByte((ushort)((_addressHigh << 8) | _addressLow), _operand);
+                _mmu[Address] = _operand;
                 _state = RMWInstruction(a);
                 break;
             case State.Write:
-                _mmu.WriteByte((ushort)((_addressHigh << 8) | _addressLow), _operand);
+                _mmu[Address] = _operand;
                 _state = State.FetchOpcode;
                 break;
             case State.PreparePCPush:
                 _state = State.PushPCHigh;
                 break;
             case State.PushPCHigh:
-                _mmu.WriteByte(_s, (byte)((_pc >> 8) & 0xFF));
+                _mmu[_s] = _pcHigh;
                 _s--;
                 _state = State.PushPCLow;
                 break;
             case State.PushPCLow:
-                _mmu.WriteByte(_s, (byte)(_pc & 0xFF));
+                _mmu[_s] = _pcLow;
                 _s--;
                 if (_opcode == 0x00)
                 {
@@ -329,21 +333,21 @@ public class CPU
                 }
                 break;
             case State.PushFlags:
-                _mmu.WriteByte(_s, (byte)(_p | (byte)CPUFlags.B));
+                _mmu[_s] = (byte)(_p | (byte)CPUFlags.B);
                 _s--;
                 _state = State.FetchBRKPCLow;
                 break;
             case State.JumpToSubroutine:
-                byte pcHigh = _mmu.ReadByte(_pc++);
-                _pc = (byte)((pcHigh << 8) | (_addressLow & 0xFF));
+                _pcHigh = _mmu[PC++];
+                _pcLow = _addressLow;
                 _state = State.FetchOpcode;
                 break;
             case State.FetchBRKPCLow:
-                _pc = _mmu.ReadByte(0xFFFE);
+                _pcLow = _mmu[0xFFFE];
                 _state = State.FetchBRKPCHigh;
                 break;
             case State.FetchBRKPCHigh:
-                _pc = (ushort)(_pc | (_mmu.ReadByte(0xFFFF) << 8));
+                _pcHigh = _mmu[0xFFFF];
                 _state = State.FetchOpcode;
                 break;
             case State.PreparePop:
@@ -358,17 +362,17 @@ public class CPU
                 }
                 break;
             case State.PopP:
-                _p = (byte)(_mmu.ReadByte(_s) & 0xCF);
+                _p = (byte)(_mmu[_s] & 0xCF);
                 _s++;
                 _state = State.PopPCLow;
                 break;
             case State.PopPCLow:
-                _pc = _mmu.ReadByte(_s);
+                _pcLow = _mmu[_s];
                 _s++;
                 _state = State.PopPCHigh;
                 break;
             case State.PopPCHigh:
-                _pc = (ushort)(_pc | (_mmu.ReadByte(_s) << 8));
+                _pcHigh = _mmu[_s];
                 if (_opcode == 0x40)
                 {
                     _state = State.FetchOpcode;
@@ -379,7 +383,7 @@ public class CPU
                 }
                 break;
             case State.IncrementPC:
-                _pc++;
+                PC++;
                 _state = State.FetchOpcode;
                 break;
             case State.StackOperation:
@@ -397,8 +401,8 @@ public class CPU
                 _state = StackOperation(a);
                 break;
             case State.TakeBranch:
-                int pcl = _pc + (sbyte)_operand;
-                _pc = (ushort)(_pc + (sbyte)_operand);
+                int pcl = _pcLow + (sbyte)_operand;
+                _pcLow = (byte)(_pcLow + (sbyte)_operand);
                 if ((pcl >> 8) != 0)
                 {
                     _state = State.FixPCHigh;
@@ -409,14 +413,15 @@ public class CPU
                 }
                 break;
             case State.FixPCHigh:
+                _pcHigh++;
                 _state = State.FetchOpcode;
                 break;
             case State.FetchPCLowFromPointer:
-                _pc = _mmu.ReadByte((ushort)(_addressHigh << 8 | _addressLow));
+                _pcLow = _mmu[Address];
                 _state = State.FetchPCHighFromPointer;
                 break;
             case State.FetchPCHighFromPointer:
-                _pc = (ushort)(_mmu.ReadByte((ushort)(_addressHigh << 8 | ((byte)(_addressLow + 1)))) << 8 | _pc);
+                _pcHigh = _mmu[(ushort)(Address + 1)];
                 _state = State.FetchOpcode;
                 break;
         }
@@ -443,7 +448,7 @@ public class CPU
             case 0x04:
                 if (!immediateAddressing)
                 {
-                    _mmu.WriteByte((ushort)((_addressHigh << 8) | _addressLow), _a);
+                    _mmu[Address] = _a;
                 }
                 break;
             case 0x05:
@@ -494,7 +499,7 @@ public class CPU
                 }
                 else if (!immediateAddressing)
                 {
-                    _mmu.WriteByte((ushort)((_addressHigh << 8) | _addressLow), _x);
+                    _mmu[Address] = _x;
                 }
                 return State.FetchOperand;
             case 0x05:
@@ -584,7 +589,7 @@ public class CPU
             case 0x04:
                 if (!immediateAddressing)
                 {
-                    _mmu.WriteByte((ushort)((_addressHigh << 8) | _addressLow), _y);
+                    _mmu[Address] = _y;
                 }
                 break;
             case 0x05:
@@ -607,18 +612,18 @@ public class CPU
         switch (a >> 5)
         {
             case 0x00:
-                _mmu.WriteByte(_s, _p);
+                _mmu[_s] = _p;
                 _s--;
                 break;
             case 0x01:
-                _p = _mmu.ReadByte(_s);
+                _p = _mmu[_s];
                 break;
             case 0x02:
-                _mmu.WriteByte(_s, _a);
+                _mmu[_s] = _a;
                 _s--;
                 break;
             case 0x03:
-                _a = _mmu.ReadByte(_s);
+                _a = _mmu[_s];
                 break;
             case 0x04:
                 _y--;
